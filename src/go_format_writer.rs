@@ -38,7 +38,8 @@ fn details_from_item(go_evidence_code_map: &HashMap<String, String>,
     };
 
     if !reference.starts_with("GO_REF:") &&
-        !(ev_code == "ECO:0000304" || ev_code == "ECO:0000266") {
+        !(ev_code == "ECO:0000304" || ev_code == "ECO:0000266" ||
+          ev_code == "ECO:0000305") {
         return Ok(None);
     }
 

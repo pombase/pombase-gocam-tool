@@ -2,19 +2,22 @@ use std::{collections::HashMap, io::{BufWriter, Error, Write}};
 
 use chrono::{DateTime, Local};
 use itertools::Itertools;
-use pombase_gocam::gocam_py::{BiologicalProcessAssociation, EvidenceItem, GoCamPyModel};
+use pombase_gocam::gocam_py::{BiologicalProcessAssociation, EvidenceItem,
+                              GoCamPyModel, GoCamPyEnablerType};
 
 const ND_ECO_TERM_ID: &str = "ECO:0000307";
 
 #[allow(clippy::too_many_arguments)]
 fn make_annotation_line(db_name: &str, gene_uniquename: &str,
                         term_id: &str, aspect: &str,
-                        reference: &str, ev_code: &str, with_from: &str,
+                        reference: &str, qualifiers: &[&str],
+                        ev_code: &str, with_from: &str,
                         taxon_id: &str, date: &str)
     -> String
 {
-    format!("{}\t{}\t\t\t{}\t{}\t{}\t{}\t{}\t\t\tprotein\t{}\t{}\t{}\t\t",
-            db_name, gene_uniquename, term_id, reference, ev_code, with_from, aspect, taxon_id, date, db_name)
+    let qualifier_str = qualifiers.iter().join("|");
+    format!("{}\t{}\t\t{}\t{}\t{}\t{}\t{}\t{}\t\t\tprotein\t{}\t{}\t{}\t\t",
+            db_name, gene_uniquename, qualifier_str, term_id, reference, ev_code, with_from, aspect, taxon_id, date, db_name)
 }
 
 fn details_from_item(go_evidence_code_map: &HashMap<String, String>,
@@ -52,6 +55,7 @@ fn details_from_item(go_evidence_code_map: &HashMap<String, String>,
 fn bp_association_lines(go_ev_code_map: &HashMap<String, String>,
                         db_name: &str, taxon_id: &str,
                         gene_uniquename: &str, date_modified: &str,
+                        qualifiers: &[&str],
                         bp_association: &BiologicalProcessAssociation)
     -> Result<Vec<String>, String>
 {
@@ -67,7 +71,7 @@ fn bp_association_lines(go_ev_code_map: &HashMap<String, String>,
         if let Some((go_ev_code, reference, with_from)) = details {
             let reference = reference.replace(" ", "");
             let line = make_annotation_line(db_name, gene_uniquename, bp_term_id,
-                                            "P", &reference,
+                                            "P", &reference, qualifiers,
                                             &go_ev_code, &with_from, taxon_id, date_modified);
 
             ret.push(line)
@@ -76,7 +80,8 @@ fn bp_association_lines(go_ev_code_map: &HashMap<String, String>,
         if let Some(ref bp_association) = bp_association.part_of {
             let lines =
                 bp_association_lines(go_ev_code_map, db_name, taxon_id,
-                                     gene_uniquename, date_modified, bp_association)?;
+                                     gene_uniquename, date_modified, qualifiers,
+                                     bp_association)?;
             ret.extend_from_slice(&lines);
         }
     }
@@ -108,12 +113,31 @@ pub fn write_go_annotation_file(writer: &mut dyn Write,
     };
 
     for activity in &model.activities {
-        let Some(gene_uniquename) = &activity.enabled_by.term.strip_prefix(&db_name_prefix)
-        else {
-            // not a gene
-            continue;
+        let (gene_uniquenames, is_complex) =
+            if let Some(gene_uniquename) = activity.enabled_by.term.strip_prefix(&db_name_prefix) {
+                (vec![gene_uniquename.to_owned()], false)
+            } else {
+                if activity.enabled_by.enabler_type() == GoCamPyEnablerType::Complex {
+                    (activity.enabled_by.has_part.iter()
+                     .filter_map(|part| {
+                         part.term.strip_prefix(&db_name_prefix)
+                             .map(str::to_owned)
+                     })
+                     .collect(),
+                     true)
+                } else {
+                    // not a gene or complex
+                    continue;
+                }
+            };
+
+        let mf_qualifiers = if is_complex  {
+            vec!["contributes_to"]
+        } else {
+            vec![]
         };
 
+        for gene_uniquename in &gene_uniquenames {
         let mf_term_id = &activity.molecular_function.term;
 
         if let Some(evidence_item) = activity.enabled_by.evidence.first() {
@@ -122,7 +146,7 @@ pub fn write_go_annotation_file(writer: &mut dyn Write,
                     if let Some((go_ev_code, reference, with_from)) = details {
                         let reference = reference.replace(" ", "");
                         let line = make_annotation_line(db_name, gene_uniquename, mf_term_id,
-                                                        "F", &reference,
+                                                        "F", &reference, &mf_qualifiers,
                                                         &go_ev_code, &with_from, &taxon_id, &date_modified);
 
                         writeln!(buf_writer, "{}", line)?;
@@ -138,7 +162,8 @@ pub fn write_go_annotation_file(writer: &mut dyn Write,
         if let Some(ref bp_association) = activity.part_of {
             let bp_lines_result =
                 bp_association_lines(go_ev_code_map, db_name, &taxon_id,
-                                     gene_uniquename, &date_modified, bp_association);
+                                     gene_uniquename, &date_modified, &[],
+                                     bp_association);
 
             match bp_lines_result {
                 Ok(bp_lines) => {
@@ -175,10 +200,11 @@ pub fn write_go_annotation_file(writer: &mut dyn Write,
             let reference = reference.replace(" ", "");
 
             let line = make_annotation_line(db_name, gene_uniquename, cc_term_id,
-                                            "C", &reference,
+                                            "C", &reference, &[],
                                             &go_ev_code, &with_from, &taxon_id, &date_modified);
 
             writeln!(buf_writer, "{}", line)?;
+        }
         }
     }
 

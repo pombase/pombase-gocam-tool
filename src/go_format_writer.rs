@@ -110,7 +110,8 @@ pub fn write_go_annotation_file(writer: &mut dyn Write,
     } else {
         let local: DateTime<Local> = Local::now();
         local.format("%F").to_string()
-    };
+    }
+    .replace("-", "");
 
     for activity in &model.activities {
         let (gene_uniquenames, is_complex) =

@@ -537,6 +537,17 @@ fn parse_evidence_config(config_file_name: &str) -> EvidenceConfig {
         exit(1);
     };
 
+    let mut go_short_names = HashMap::new();
+
+    for (ev_code, evidence_type_config) in evidence_types.iter() {
+        let Yaml::String(ref name) = evidence_type_config["name"]
+        else {
+            continue;
+        };
+        go_short_names.insert(name.to_owned(), ev_code.as_str().unwrap().to_owned());
+    }
+
+
     let mut ret = HashMap::new();
 
     for (ev_code, evidence_type_config) in evidence_types.iter() {
@@ -544,7 +555,14 @@ fn parse_evidence_config(config_file_name: &str) -> EvidenceConfig {
         else {
             continue;
         };
-        ret.insert(ev_code.as_str().unwrap().to_owned(), ev_name.to_owned());
+        
+        let go_ev_name = ev_name.to_owned();
+
+        if let Some(short_name) = go_short_names.get(&go_ev_name) {
+            ret.insert(ev_code.as_str().unwrap().to_owned(), short_name.to_owned());
+        } else {
+            panic!("can't find short evidence code for {}", go_ev_name);
+        }
     }
 
     ret
